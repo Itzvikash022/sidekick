@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "Sidekick",
+    "slug": "sidekick",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": false,
+    "android": {
+      "package": "com.sidekick.app",
+      "versionCode": 1,
+      "allowBackup": false,
+      "adaptiveIcon": { "foregroundImage": "./assets/adaptive-icon.png", "backgroundColor": "#93000B" },
+      "permissions": ["USE_BIOMETRIC", "USE_FINGERPRINT", "POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED"]
+    },
+    "plugins": ["expo-secure-store", "expo-local-authentication", "expo-notifications", "expo-sqlite"]
+  }
+}
