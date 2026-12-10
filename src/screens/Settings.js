@@ -2,7 +2,7 @@ import React, { useMemo, useState, useEffect } from 'react';
 import { View, Pressable, Alert, Switch, Modal } from 'react-native';
 import * as DB from '../db';
 import { getPin, setPin, getKey, setKey, delKey } from '../secure';
-import { exportBackup, importBackup } from '../backup';
+import { exportBackup, importBackup, runAutoBackup, autoBackupInfo, restoreAutoBackup, shareAutoBackup } from '../backup';
 import { syncAlerts } from '../notify';
 import { useApp } from '../ctx';
 import { C, G } from '../theme';
@@ -13,6 +13,7 @@ import { num, inr } from '../lib';
 
 const TIMEOUTS = [[0, 'Immediately'], [1, '1 min'], [5, '5 min'], [15, '15 min']];
 const KINDS = [['bank', 'Bank'], ['cash', 'Cash'], ['card', 'Card']];
+const LEADS = [['0', 'On day only'], ['1,0', '1 day + on day'], ['3,1,0', '3, 1 day + on day'], ['7,3,1,0', '7, 3, 1 day + on day']];
 
 const Group = ({ title, children }) => <Card style={{ gap: G.xs, paddingVertical: G.lg }}><T v="title-lg" style={{ marginBottom: G.sm }}>{title}</T>{children}</Card>;
 const Row = ({ label, sub, value, onPress, right }) => (
@@ -100,11 +101,13 @@ function ManageSheet({ visible, onClose }) {
   );
 }
 
-export default function Settings({ onBack }) {
+export default function Settings({ onBack, openKey = false }) {
   const { ver, bump } = useApp();
   const [hasKey, setHasKey] = useState(false);
-  const [pinS, setPinS] = useState(false); const [keyS, setKeyS] = useState(false); const [manage, setManage] = useState(false); const [goalS, setGoalS] = useState(false);
-  useEffect(() => { getKey().then((k) => setHasKey(!!k)); }, [ver, keyS]);
+  const [autoInfo, setAutoInfo] = useState({ exists: false, date: '' });
+  const [pinS, setPinS] = useState(false); const [keyS, setKeyS] = useState(openKey); const [manage, setManage] = useState(false); const [goalS, setGoalS] = useState(false);
+  useEffect(() => { if (openKey) setKeyS(true); }, [openKey]);
+  useEffect(() => { getKey().then((k) => setHasKey(!!k)); autoBackupInfo().then(setAutoInfo).catch(() => {}); }, [ver, keyS]);
   const s = (k, d) => DB.getSet(k, d);
   const toggle = (k, d = '1') => { DB.setSet(k, s(k, d) === '1' ? '0' : '1'); bump(); if (k === 'notif') syncAlerts(); };
   const sw = (k) => <Switch value={s(k, '1') === '1'} onValueChange={() => toggle(k)} trackColor={{ true: C.secondary }} />;
@@ -118,6 +121,7 @@ export default function Settings({ onBack }) {
       <Page>
         <Group title="Security">
           <Row label="Biometric unlock" sub="PIN remains fallback" right={sw('biometric')} />
+          <Row label="Block screenshots" sub="Hides app content from screenshots & recents" right={sw('block_screenshots')} />
           <Row label="Change 4-digit PIN" onPress={() => setPinS(true)} />
           <Row label="Background lock timeout" value={TIMEOUTS.find((t) => t[0] === timeout)?.[1]} onPress={() => { const i = TIMEOUTS.findIndex((t) => t[0] === timeout); DB.setSet('lock_timeout', TIMEOUTS[(i + 1) % 4][0]); bump(); }} />
         </Group>
@@ -128,15 +132,26 @@ export default function Settings({ onBack }) {
         <Group title="Money & alerts">
           <Row label="Manage wallets & categories" onPress={() => setManage(true)} />
           <Row label="Bill threshold notifications" sub="Checked when data changes and on app open" right={sw('notif')} />
+          <Row label="Reminder lead days" sub="When to notify before a bill is due" value={LEADS.find((x) => x[0] === s('lead_days', '1,0'))?.[1] || '1 day + on day'}
+            onPress={() => { const i = LEADS.findIndex((x) => x[0] === s('lead_days', '1,0')); DB.setSet('lead_days', LEADS[(i + 1) % LEADS.length][0]); bump(); syncAlerts(); }} />
           <Row label="Look-ahead window" sub="Flagged bills due within this many days count" value={`${s('horizon_days', '30')} days`} onPress={() => { const o = [15, 30, 45, 60]; const i = o.indexOf(parseInt(s('horizon_days', '30'), 10)); DB.setSet('horizon_days', o[(i + 1) % o.length]); bump(); syncAlerts(); }} />
         </Group>
         <Group title="Backup & restore">
+          <Row label="Daily auto-backup" sub={autoInfo.exists ? `Last saved: ${autoInfo.date || 'ready'}` : 'Saves a local safety copy daily'} right={sw('auto_backup')} />
           <T v="label-md" c={C.textVar}>Exports your local data as one file. The API key and PIN are never included. Use the share sheet to send it to Gmail or Drive.</T>
           <View style={{ flexDirection: 'row', gap: G.sm, marginTop: G.sm }}>
             <Btn kind="secondary" icon="file-upload" label="Export file" style={{ flex: 1 }} onPress={() => run(exportBackup)} />
             <Btn kind="outline" icon="file-download" label="Import backup" style={{ flex: 1 }}
               onPress={() => Alert.alert('Import backup', 'This replaces all current data. A safety copy is saved first.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Choose file', onPress: () => run(importBackup, 'Backup restored') }])} />
           </View>
+          <View style={{ flexDirection: 'row', gap: G.sm, marginTop: G.xs }}>
+            <Btn kind="soft" icon="save" label="Auto-backup now" style={{ flex: 1 }} onPress={() => run(() => runAutoBackup(true), 'Auto-backup saved')} />
+            {autoInfo.exists ? (
+              <Btn kind="outline" icon="restore" label="Restore auto" style={{ flex: 1 }}
+                onPress={() => Alert.alert('Restore auto-backup', `Restore from ${autoInfo.date || 'latest auto-backup'}?`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Restore', onPress: () => run(restoreAutoBackup, 'Auto-backup restored') }])} />
+            ) : null}
+          </View>
+          {autoInfo.exists ? <Btn kind="outline" icon="share" label="Share auto-backup file" style={{ marginTop: G.xs }} onPress={() => run(shareAutoBackup)} /> : null}
         </Group>
       </Page>
       <PinChange visible={pinS} onClose={() => setPinS(false)} />

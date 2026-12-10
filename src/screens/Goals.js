@@ -1,10 +1,10 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { View, Alert, Pressable } from 'react-native';
+import { View, Switch, Pressable } from 'react-native';
 import Slider from '@react-native-community/slider';
 import * as DB from '../db';
 import { useApp } from '../ctx';
 import { C, G } from '../theme';
-import { T, Card, Btn, Page, SectionTitle, Check, Field, Sheet, Chip, Badge, Empty } from '../ui';
+import { T, Icon, IconBtn, Card, Btn, Page, SectionTitle, Check, Field, Sheet, Chip, Badge, Seg, Empty } from '../ui';
 import { iso, short, validDate, weekRange, monthRange } from '../lib';
 
 function TaskSheet({ task, onClose }) {
@@ -84,14 +84,46 @@ function GoalCard({ g, onEdit }) {
   );
 }
 
+function NoteSheet({ visible, note, onClose }) {
+  const { bump } = useApp();
+  const [f, setF] = useState({ title: '', body: '', pinned: false });
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    if (!visible) return;
+    setErr('');
+    setF(note?.id ? { ...note, pinned: !!note.pinned } : { title: '', body: '', pinned: false });
+  }, [visible, note]);
+  const save = () => {
+    if (!f.title?.trim()) return setErr('Add a title');
+    DB.saveNote({ id: note?.id, title: f.title.trim(), body: f.body || '', pinned: f.pinned });
+    bump(); onClose();
+  };
+  return (
+    <Sheet visible={visible} title={note?.id ? 'Edit note' : 'New note'} onClose={onClose} footer={[
+      note?.id ? <Btn key="d" kind="danger" label="Delete" onPress={() => { DB.delNote(note.id); bump(); onClose(); }} /> : null,
+      <Btn key="s" label="Save note" style={{ flex: 1 }} onPress={save} />,
+    ]}>
+      <Field label="Title" value={f.title} onChangeText={(v) => setF((x) => ({ ...x, title: v }))} placeholder="Quick note title" />
+      <Field label="Body" value={f.body} onChangeText={(v) => setF((x) => ({ ...x, body: v }))} placeholder="Write anything…" multiline />
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <T v="label-lg">Pin to top</T>
+        <Switch value={!!f.pinned} onValueChange={(v) => setF((x) => ({ ...x, pinned: v }))} trackColor={{ true: C.secondary }} />
+      </View>
+      {err ? <T v="label-md" c={C.error}>{err}</T> : null}
+    </Sheet>
+  );
+}
+
 export default function Goals() {
   const { ver, bump } = useApp();
+  const [mode, setMode] = useState('tasks');
   const [title, setTitle] = useState('');
   const [showDone, setShowDone] = useState(false);
   const [showArch, setShowArch] = useState(false);
   const [editTask, setEditTask] = useState(null);
   const [goalSheet, setGoalSheet] = useState({ visible: false, goal: null });
-  const d = useMemo(() => ({ open: DB.openTasks(), done: DB.doneTasks(), goals: DB.activeGoals(), arch: DB.archivedGoals() }), [ver]);
+  const [noteSheet, setNoteSheet] = useState({ visible: false, note: null });
+  const d = useMemo(() => ({ open: DB.openTasks(), done: DB.doneTasks(), goals: DB.activeGoals(), arch: DB.archivedGoals(), notes: DB.notesList() }), [ver]);
   const add = () => { if (title.trim()) { DB.addTask(title.trim()); setTitle(''); bump(); } };
   const row = (t, done) => (
     <View key={t.id} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: C.low, borderRadius: 12, padding: G.md }}>
@@ -101,28 +133,54 @@ export default function Goals() {
   );
   return (
     <Page>
-      <View style={{ flexDirection: 'row', gap: G.sm, alignItems: 'center' }}>
-        <View style={{ flex: 1 }}><Field value={title} onChangeText={setTitle} placeholder="Add a task (title only)" onSubmitEditing={add} returnKeyType="done" /></View>
-        <Btn label="Add" onPress={add} />
-      </View>
-      <Card>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: G.sm }}><T v="title-lg">Tasks</T><Badge label={String(d.open.length)} tone="neutral" /></View>
-          <Pressable onPress={() => setShowDone((x) => !x)}><T v="label-md" c={C.secondary}>{showDone ? 'Hide' : 'Show'} completed ({d.done.length})</T></Pressable>
-        </View>
-        {d.open.length === 0 ? <Empty text="No open tasks." /> : d.open.map((t) => row(t, false))}
-        {showDone ? d.done.map((t) => row(t, true)) : null}
-      </Card>
-      <SectionTitle title="Goals" right="+ New goal" onRight={() => setGoalSheet({ visible: true, goal: null })} />
-      {d.goals.length === 0 ? <Empty text="No active goals. Add one for this week or month." /> : d.goals.map((g) => <GoalCard key={g.id} g={g} onEdit={() => setGoalSheet({ visible: true, goal: g })} />)}
-      {d.arch.length ? (
+      <Seg options={[['tasks', 'Tasks & Goals'], ['notes', `Notes (${d.notes.length})`]]} value={mode} onChange={setMode} />
+      {mode === 'tasks' ? (
         <>
-          <Pressable onPress={() => setShowArch((x) => !x)}><T v="label-md" c={C.secondary}>{showArch ? 'Hide' : 'Show'} archived goals ({d.arch.length})</T></Pressable>
-          {showArch ? d.arch.map((g) => <GoalCard key={g.id} g={g} onEdit={() => setGoalSheet({ visible: true, goal: g })} />) : null}
+          <View style={{ flexDirection: 'row', gap: G.sm, alignItems: 'center' }}>
+            <View style={{ flex: 1 }}><Field value={title} onChangeText={setTitle} placeholder="Add a task (title only)" onSubmitEditing={add} returnKeyType="done" /></View>
+            <Btn label="Add" onPress={add} />
+          </View>
+          <Card>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: G.sm }}><T v="title-lg">Tasks</T><Badge label={String(d.open.length)} tone="neutral" /></View>
+              <Pressable onPress={() => setShowDone((x) => !x)}><T v="label-md" c={C.secondary}>{showDone ? 'Hide' : 'Show'} completed ({d.done.length})</T></Pressable>
+            </View>
+            {d.open.length === 0 ? <Empty text="No open tasks." /> : d.open.map((t) => row(t, false))}
+            {showDone ? d.done.map((t) => row(t, true)) : null}
+          </Card>
+          <SectionTitle title="Goals" right="+ New goal" onRight={() => setGoalSheet({ visible: true, goal: null })} />
+          {d.goals.length === 0 ? <Empty text="No active goals. Add one for this week or month." /> : d.goals.map((g) => <GoalCard key={g.id} g={g} onEdit={() => setGoalSheet({ visible: true, goal: g })} />)}
+          {d.arch.length ? (
+            <>
+              <Pressable onPress={() => setShowArch((x) => !x)}><T v="label-md" c={C.secondary}>{showArch ? 'Hide' : 'Show'} archived goals ({d.arch.length})</T></Pressable>
+              {showArch ? d.arch.map((g) => <GoalCard key={g.id} g={g} onEdit={() => setGoalSheet({ visible: true, goal: g })} />) : null}
+            </>
+          ) : null}
         </>
-      ) : null}
+      ) : (
+        <>
+          <SectionTitle title="Quick notes" right="+ New note" onRight={() => setNoteSheet({ visible: true, note: null })} />
+          {d.notes.length === 0 ? <Empty text="No notes yet. Save quick thoughts, lists, or reminders." /> : d.notes.map((n) => (
+            <Card key={n.id} onPress={() => setNoteSheet({ visible: true, note: n })} style={{ padding: G.lg, gap: G.xs }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: G.sm }}>
+                <T v="label-lg" style={{ flex: 1 }}>{n.title}</T>
+                <IconBtn
+                  icon={n.pinned ? 'push-pin' : 'outlined-flag'}
+                  label={n.pinned ? 'Unpin' : 'Pin'}
+                  size={32}
+                  bg={n.pinned ? C.secondaryContainer : C.low}
+                  c={n.pinned ? C.onSecondaryContainer : C.textVar}
+                  onPress={() => { DB.toggleNotePin(n.id, !n.pinned); bump(); }}
+                />
+              </View>
+              {n.body ? <T v="body-md" c={C.textVar} numberOfLines={3}>{n.body}</T> : null}
+            </Card>
+          ))}
+        </>
+      )}
       <TaskSheet task={editTask} onClose={() => setEditTask(null)} />
       <GoalSheet visible={goalSheet.visible} goal={goalSheet.goal} onClose={() => setGoalSheet({ visible: false, goal: null })} />
+      <NoteSheet visible={noteSheet.visible} note={noteSheet.note} onClose={() => setNoteSheet({ visible: false, note: null })} />
     </Page>
   );
 }

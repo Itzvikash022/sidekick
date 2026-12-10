@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { View } from 'react-native';
 import * as DB from '../db';
+import { getKey } from '../secure';
 import { useApp } from '../ctx';
 import { C, G } from '../theme';
 import { T, Icon, Card, Btn, Page, SectionTitle, Check, Progress, Empty } from '../ui';
@@ -48,7 +49,7 @@ export default function Today() {
         <SectionTitle title="Health today" />
         <T v="body-md" c={C.textVar}>{d.meals.length} meal{d.meals.length === 1 ? '' : 's'} · {d.ex.length} activit{d.ex.length === 1 ? 'y' : 'ies'}{d.meals.length ? ` · last: ${d.meals[d.meals.length - 1].what}` : ''}</T>
       </Card>
-      <Btn kind="secondary" icon="auto-awesome" label="Ask the Gemini coach" onPress={() => open('coach')} />
+      <Btn kind="secondary" icon="auto-awesome" label="Ask the Gemini coach" onPress={async () => open((await getKey()) ? 'coach' : 'settings-key')} />
     </Page>
   );
 }

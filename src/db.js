@@ -2,7 +2,7 @@ import * as SQLite from 'expo-sqlite';
 import { iso, addDays, addMonths } from './lib';
 
 export const db = SQLite.openDatabaseSync('sidekick.db');
-export const TABLES = ['settings','wallets','categories','transactions','tx_splits','bills','debts','tasks','goals','weight_log','meals','exercise','chat'];
+export const TABLES = ['settings','wallets','categories','transactions','tx_splits','bills','debts','tasks','goals','notes','weight_log','meals','exercise','chat'];
 const all = (sql, ...p) => db.getAllSync(sql, p);
 const one = (sql, ...p) => db.getFirstSync(sql, p);
 const run = (sql, ...p) => db.runSync(sql, p);
@@ -30,6 +30,12 @@ export function init() {
     ['Food','Groceries','Transport','Shopping','Bills','Health','Fun','Other'].forEach((n) => run("INSERT INTO categories(name,type) VALUES(?, 'spend')", n));
     ['Salary','Freelance','Gift','Refund','Other'].forEach((n) => run("INSERT INTO categories(name,type) VALUES(?, 'income')", n));
     db.execSync('PRAGMA user_version = 1');
+  }
+  if (v < 2) {
+    db.execSync(`
+      CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT, pinned INTEGER DEFAULT 0, updated_at TEXT);
+    `);
+    db.execSync('PRAGMA user_version = 2');
   }
 }
 
@@ -73,6 +79,11 @@ export const bigSpends = (from, n = 5) => all("SELECT category,note,amount,date 
 
 /* ---------- bills ---------- */
 export const bills = () => all('SELECT * FROM bills WHERE active=1 ORDER BY next_due');
+export const billById = (id) => one('SELECT * FROM bills WHERE id=?', id);
+export const snoozeBill = (id, days = 1) => {
+  const b = billById(id);
+  if (b) run('UPDATE bills SET next_due=? WHERE id=?', addDays(b.next_due, days), id);
+};
 export function saveBill({ id, name, amount, next_due, recurrence, flagged }) {
   if (id) run('UPDATE bills SET name=?,amount=?,next_due=?,recurrence=?,flagged=? WHERE id=?', name, amount, next_due, recurrence, flagged ? 1 : 0, id);
   else run('INSERT INTO bills(name,amount,next_due,recurrence,flagged) VALUES(?,?,?,?,?)', name, amount, next_due, recurrence, flagged ? 1 : 0);
@@ -143,3 +154,61 @@ export const delLog = (table, id) => run(`DELETE FROM ${table} WHERE id=?`, id);
 export const chatAll = (n = 40) => all('SELECT * FROM chat ORDER BY id DESC LIMIT ?', n).reverse();
 export const addChat = (role, text, note = null) => run('INSERT INTO chat(role,text,note,ts) VALUES(?,?,?,?)', role, text, note, new Date().toISOString());
 export const clearChat = () => run('DELETE FROM chat');
+
+/* ---------- quick notes ---------- */
+export const notesList = () => all('SELECT * FROM notes ORDER BY pinned DESC, updated_at DESC, id DESC');
+export function saveNote({ id, title, body, pinned }) {
+  const ts = new Date().toISOString();
+  if (id) run('UPDATE notes SET title=?,body=?,pinned=?,updated_at=? WHERE id=?', title, body || '', pinned ? 1 : 0, ts, id);
+  else run('INSERT INTO notes(title,body,pinned,updated_at) VALUES(?,?,?,?)', title, body || '', pinned ? 1 : 0, ts);
+}
+export const toggleNotePin = (id, pinned) => run('UPDATE notes SET pinned=? WHERE id=?', pinned ? 1 : 0, id);
+export const delNote = (id) => run('DELETE FROM notes WHERE id=?', id);
+
+/* ---------- search & calendar ---------- */
+export function searchAll(query) {
+  const q = `%${query.trim()}%`;
+  if (!query.trim()) return [];
+  const res = [];
+  all('SELECT id,type,amount,category,note,date FROM transactions WHERE note LIKE ? OR category LIKE ? ORDER BY date DESC LIMIT 15', q, q)
+    .forEach((r) => res.push({ kind: 'Money', id: `tx-${r.id}`, title: r.note || r.category || 'Entry', sub: `${r.type === 'spend' ? '-' : '+'}₹${r.amount} · ${r.category || 'Other'} · ${r.date}`, tab: 'money' }));
+  all('SELECT id,name,amount,next_due FROM bills WHERE active=1 AND name LIKE ? ORDER BY next_due LIMIT 10', q)
+    .forEach((r) => res.push({ kind: 'Bill', id: `bill-${r.id}`, title: r.name, sub: `₹${r.amount} · due ${r.next_due}`, tab: 'money' }));
+  all('SELECT id,person,direction,amount,note FROM debts WHERE person LIKE ? OR note LIKE ? ORDER BY id DESC LIMIT 10', q, q)
+    .forEach((r) => res.push({ kind: 'Due', id: `debt-${r.id}`, title: r.person, sub: `${r.direction === 'i_owe' ? 'You owe' : 'Owed'} ₹${r.amount}${r.note ? ` · ${r.note}` : ''}`, tab: 'money' }));
+  all('SELECT id,title,done FROM tasks WHERE title LIKE ? ORDER BY done, id DESC LIMIT 10', q)
+    .forEach((r) => res.push({ kind: 'Task', id: `task-${r.id}`, title: r.title, sub: r.done ? 'Completed' : 'Open', tab: 'goals' }));
+  all('SELECT id,title,scope,progress FROM goals WHERE title LIKE ? OR notes LIKE ? ORDER BY end_date DESC LIMIT 10', q, q)
+    .forEach((r) => res.push({ kind: 'Goal', id: `goal-${r.id}`, title: r.title, sub: `${r.scope || 'Goal'} · ${r.progress}%`, tab: 'goals' }));
+  all('SELECT id,title,body FROM notes WHERE title LIKE ? OR body LIKE ? ORDER BY pinned DESC, id DESC LIMIT 10', q, q)
+    .forEach((r) => res.push({ kind: 'Note', id: `note-${r.id}`, title: r.title, sub: (r.body || '').slice(0, 60), tab: 'goals' }));
+  all('SELECT id,what,qty,date,time FROM meals WHERE what LIKE ? ORDER BY date DESC LIMIT 10', q)
+    .forEach((r) => res.push({ kind: 'Meal', id: `meal-${r.id}`, title: r.what, sub: `${r.date}${r.time ? ` ${r.time}` : ''}${r.qty ? ` · ${r.qty}` : ''}`, tab: 'health' }));
+  all('SELECT id,what,qty,date,time FROM exercise WHERE what LIKE ? ORDER BY date DESC LIMIT 10', q)
+    .forEach((r) => res.push({ kind: 'Exercise', id: `ex-${r.id}`, title: r.what, sub: `${r.date}${r.time ? ` ${r.time}` : ''}${r.qty ? ` · ${r.qty}` : ''}`, tab: 'health' }));
+  return res;
+}
+
+export function monthDots(ym) {
+  const like = `${ym}-%`;
+  const map = {};
+  const mark = (d, k) => { if (!d) return; if (!map[d]) map[d] = {}; map[d][k] = true; };
+  all('SELECT next_due FROM bills WHERE active=1 AND next_due LIKE ?', like).forEach((r) => mark(r.next_due, 'bill'));
+  all('SELECT due_date FROM debts WHERE settled=0 AND due_date LIKE ?', like).forEach((r) => mark(r.due_date, 'debt'));
+  all('SELECT date FROM transactions WHERE date LIKE ?', like).forEach((r) => mark(r.date, 'tx'));
+  all('SELECT date FROM meals WHERE date LIKE ?', like).forEach((r) => mark(r.date, 'health'));
+  all('SELECT date FROM exercise WHERE date LIKE ?', like).forEach((r) => mark(r.date, 'health'));
+  all('SELECT date FROM weight_log WHERE date LIKE ?', like).forEach((r) => mark(r.date, 'health'));
+  return map;
+}
+
+export function dayDetails(date) {
+  return {
+    bills: all('SELECT * FROM bills WHERE active=1 AND next_due=?', date),
+    debts: all('SELECT * FROM debts WHERE settled=0 AND due_date=?', date),
+    tx: all('SELECT * FROM transactions WHERE date=? ORDER BY id DESC', date),
+    meals: mealsOn(date),
+    exercise: exerciseOn(date),
+    weights: all('SELECT * FROM weight_log WHERE date=?', date),
+  };
+}

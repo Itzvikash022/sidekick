@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { View, ScrollView, TextInput, Pressable, ActivityIndicator } from 'react-native';
 import * as DB from '../db';
 import { askCoach } from '../ai';
+import { getKey } from '../secure';
 import { useApp } from '../ctx';
 import { C, G, R, TY } from '../theme';
 import { T, Icon, IconBtn, Chip } from '../ui';
@@ -9,7 +10,7 @@ import { T, Icon, IconBtn, Chip } from '../ui';
 const QUICK = [['Review today\u2019s meals', 'meals', 'Review what I ate this week and be honest about it. What should I change?'], ['Summarise my spending', 'money', 'Summarise my spending and tell me what I should cut or avoid.'], ['Pending goals & tasks', 'goals', 'Summarise my pending goals and tasks and what to focus on first.']];
 
 export default function Coach({ onBack }) {
-  const { ver, bump } = useApp();
+  const { ver, bump, open } = useApp();
   const [msgs, setMsgs] = useState(() => DB.chatAll());
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -17,6 +18,7 @@ export default function Coach({ onBack }) {
   useEffect(() => { setTimeout(() => ref.current?.scrollToEnd({ animated: true }), 50); }, [msgs, busy]);
   const send = async (prompt, scope = 'all') => {
     const q = (prompt || text).trim(); if (!q || busy) return;
+    if (!(await getKey())) { open('settings-key'); return; }
     setText(''); DB.addChat('user', q); const hist = DB.chatAll(); setMsgs(hist); setBusy(true);
     try {
       const r = await askCoach(q, scope, hist.slice(0, -1));

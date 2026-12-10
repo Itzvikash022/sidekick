@@ -89,7 +89,7 @@ export const Empty = ({ text }) => <T v="body-md" c={C.textVar} style={{ padding
 export function Sheet({ visible, title, onClose, children, footer }) {
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(24,28,30,0.45)' }}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(24,28,30,0.45)' }}>
         <Pressable style={{ flex: 1 }} onPress={onClose} />
         <View style={{ backgroundColor: C.bg, borderTopLeftRadius: R.xl, borderTopRightRadius: R.xl, maxHeight: '88%' }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: G.xl, paddingBottom: G.sm }}>
@@ -104,13 +104,15 @@ export function Sheet({ visible, title, onClose, children, footer }) {
   );
 }
 
-export const Header = ({ onLock, onSettings }) => (
+export const Header = ({ onLock, onSettings, onSearch, onCalendar }) => (
   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: G.xl, paddingTop: G.md, paddingBottom: G.md }}>
     <View>
       <T v="label-md" c={C.textVar}>{longDay(iso())} · Offline</T>
       <T v="headline-md">Sidekick</T>
     </View>
-    <View style={{ flexDirection: 'row', gap: G.sm }}>
+    <View style={{ flexDirection: 'row', gap: G.xs }}>
+      {onSearch ? <IconBtn icon="search" label="Search" onPress={onSearch} /> : null}
+      {onCalendar ? <IconBtn icon="calendar-today" label="Calendar" onPress={onCalendar} /> : null}
       <IconBtn icon="lock" label="Lock app" onPress={onLock} />
       <IconBtn icon="settings" label="Open settings" onPress={onSettings} />
     </View>

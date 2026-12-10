@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { View, Alert, Switch, Pressable } from 'react-native';
+import { View, Alert, Switch, Pressable, ScrollView } from 'react-native';
 import * as DB from '../db';
 import { useApp } from '../ctx';
 import { C, G } from '../theme';
@@ -155,11 +155,23 @@ function DebtSheet({ visible, debt, onClose }) {
 export default function Money() {
   const { ver, bump } = useApp();
   const [tab, setTab] = useState('tx');
+  const [fType, setFType] = useState('all');
+  const [fWal, setFWal] = useState(null);
+  const [fCat, setFCat] = useState('');
+  const [showF, setShowF] = useState(false);
   const [entry, setEntry] = useState({ visible: false, edit: null });
   const [billS, setBillS] = useState({ visible: false, bill: null });
   const [debtS, setDebtS] = useState({ visible: false, debt: null });
   const [pay, setPay] = useState(null);
-  const d = useMemo(() => ({ ws: DB.wallets(), bal: DB.totalBalance(), tx: DB.txList(), bills: DB.bills(), st: DB.billStatus(), debts: DB.debts() }), [ver]);
+  const d = useMemo(() => ({ ws: DB.wallets(), bal: DB.totalBalance(), tx: DB.txList(200), bills: DB.bills(), st: DB.billStatus(), debts: DB.debts() }), [ver]);
+  const cats = useMemo(() => [...new Set(d.tx.map((t) => t.category).filter(Boolean))], [d.tx]);
+  const filteredTx = useMemo(() => d.tx.filter((t) => {
+    if (fType !== 'all' && t.type !== fType) return false;
+    if (fWal && !t.sp.some((s) => s.wid === fWal)) return false;
+    if (fCat && t.category !== fCat) return false;
+    return true;
+  }), [d.tx, fType, fWal, fCat]);
+  const hasFilter = fType !== 'all' || fWal !== null || fCat !== '';
   const sub = (t) => t.sp.length > 1 ? `Split: ${t.sp.map((s) => `${s.w} ${inr(s.a)}`).join(' + ')} · ${short(t.date)}` : `${t.sp[0]?.w ?? 'No wallet'} · ${t.category || 'Other'} · ${short(t.date)}`;
   return (
     <Page>
@@ -180,8 +192,34 @@ export default function Money() {
       <Seg options={[['tx', 'Timeline'], ['bills', 'Bills'], ['debts', 'Debts']]} value={tab} onChange={setTab} />
       {tab === 'tx' ? (
         <>
-          <SectionTitle title="Transactions" />
-          {d.tx.length === 0 ? <Empty text="No entries yet." /> : d.tx.map((t) => (
+          <SectionTitle
+            title={`Transactions${hasFilter ? ` (${filteredTx.length})` : ''}`}
+            right={showF ? 'Hide filter' : hasFilter ? 'Filter · active' : 'Filter'}
+            onRight={() => setShowF((x) => !x)}
+          />
+          {showF ? (
+            <Card style={{ padding: G.md, gap: G.sm }}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: G.xs }}>
+                {[['all', 'All'], ['spend', 'Spend'], ['income', 'Income']].map(([k, l]) => (
+                  <Chip key={k} label={l} on={fType === k} onPress={() => setFType(k)} />
+                ))}
+                {hasFilter ? <Chip label="Reset" on={false} onPress={() => { setFType('all'); setFWal(null); setFCat(''); }} /> : null}
+              </ScrollView>
+              {d.ws.length > 1 ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: G.xs }}>
+                  <Chip label="All wallets" on={fWal === null} onPress={() => setFWal(null)} />
+                  {d.ws.map((w) => <Chip key={w.id} label={w.name} on={fWal === w.id} onPress={() => setFWal(fWal === w.id ? null : w.id)} />)}
+                </ScrollView>
+              ) : null}
+              {cats.length ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: G.xs }}>
+                  <Chip label="All categories" on={fCat === ''} onPress={() => setFCat('')} />
+                  {cats.map((c) => <Chip key={c} label={c} on={fCat === c} onPress={() => setFCat(fCat === c ? '' : c)} />)}
+                </ScrollView>
+              ) : null}
+            </Card>
+          ) : null}
+          {filteredTx.length === 0 ? <Empty text={hasFilter ? 'No transactions match this filter.' : 'No entries yet.'} /> : filteredTx.map((t) => (
             <Card key={t.id} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: G.lg }} onPress={() => setEntry({ visible: true, edit: t })}>
               <View style={{ flex: 1, gap: 4 }}>
                 <T v="label-lg">{t.note || t.category || 'Entry'}</T>
