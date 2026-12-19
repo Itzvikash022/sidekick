@@ -43,7 +43,20 @@ jobs:
 
       - name: Build release APK
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+        run: |
+          cat > maven-mirror.init.gradle << 'EOF'
+          allprojects {
+            buildscript {
+              repositories {
+                maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+              }
+            }
+            repositories {
+              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+            }
+          }
+          EOF
+          ./gradlew assembleRelease --no-daemon --init-script maven-mirror.init.gradle -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
 
       - name: Name the APK
         run: cp android/app/build/outputs/apk/release/app-release.apk sidekick.apk
