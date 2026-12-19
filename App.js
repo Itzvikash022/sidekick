@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Pressable, AppState, BackHandler, ActivityIndicator } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useFonts, SpaceGrotesk_600SemiBold, SpaceGrotesk_700Bold } from '@expo-google-fonts/space-grotesk';
 import { InstrumentSans_400Regular, InstrumentSans_500Medium, InstrumentSans_600SemiBold } from '@expo-google-fonts/instrument-sans';
@@ -11,6 +12,7 @@ import * as DB from './src/db';
 import { getPin } from './src/secure';
 import { syncAlerts } from './src/notify';
 import { runAutoBackup } from './src/backup';
+import { purgeExpiredQuarantine } from './src/clean';
 import { AppCtx } from './src/ctx';
 import { C } from './src/theme';
 import { T, Icon, Header } from './src/ui';
@@ -19,6 +21,7 @@ import Today from './src/screens/Today';
 import Money from './src/screens/Money';
 import Goals from './src/screens/Goals';
 import Health from './src/screens/Health';
+import Clean from './src/screens/Clean';
 import Vault from './src/screens/Vault';
 import Coach from './src/screens/Coach';
 import Settings from './src/screens/Settings';
@@ -30,6 +33,7 @@ const TABS = [
   ['money', 'Money', 'account-balance-wallet', Money],
   ['goals', 'Goals', 'flag', Goals],
   ['health', 'Health', 'favorite', Health],
+  ['clean', 'Clean', 'cleaning-services', Clean],
   ['vault', 'Vault', 'folder', Vault],
 ];
 
@@ -49,6 +53,8 @@ export default function App() {
     if (ready && !locked) {
       syncAlerts().catch(() => {});
       runAutoBackup().catch(() => {});
+      const t = setTimeout(() => { purgeExpiredQuarantine().catch(() => {}); }, 1500);
+      return () => clearTimeout(t);
     }
   }, [ready, locked]);
 
@@ -103,10 +109,14 @@ export default function App() {
 
   if (!fontsOk || !ready) return <View style={{ flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={C.primary} /></View>;
 
+  const hideClean = DB.getSet('clean_hide_tab', '0') === '1';
+  const visibleTabs = hideClean ? TABS.filter((t) => t[0] !== 'clean') : TABS;
+  const activeTab = visibleTabs.some((t) => t[0] === tab) ? tab : 'today';
   const ctx = { ver, bump, go: (t) => { setOverlay(null); setTab(t); }, open: setOverlay, lock: () => setLocked(true) };
-  const Screen = TABS.find((t) => t[0] === tab)[3];
+  const Screen = visibleTabs.find((t) => t[0] === activeTab)[3];
 
   return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
     <SafeAreaProvider>
       <AppCtx.Provider value={ctx}>
         <StatusBar style="dark" />
@@ -127,10 +137,10 @@ export default function App() {
                 />
                 <View style={{ flex: 1 }}><Screen /></View>
                 <View style={{ flexDirection: 'row', backgroundColor: C.lowest, borderTopWidth: 1, borderTopColor: C.cont }}>
-                  {TABS.map(([k, l, ic]) => (
+                  {visibleTabs.map(([k, l, ic]) => (
                     <Pressable key={k} onPress={() => setTab(k)} style={{ flex: 1, alignItems: 'center', paddingVertical: 10, gap: 2 }}>
-                      <Icon n={ic} s={22} c={tab === k ? C.primary : C.textVar} />
-                      <T v="label-md" c={tab === k ? C.primary : C.textVar}>{l}</T>
+                      <Icon n={ic} s={22} c={activeTab === k ? C.primary : C.textVar} />
+                      <T v="label-md" c={activeTab === k ? C.primary : C.textVar}>{l}</T>
                     </Pressable>
                   ))}
                 </View>
@@ -139,5 +149,6 @@ export default function App() {
         </SafeAreaView>
       </AppCtx.Provider>
     </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

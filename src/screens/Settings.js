@@ -4,6 +4,8 @@ import * as DB from '../db';
 import { getPin, setPin, getKey, setKey, delKey } from '../secure';
 import { exportBackup, importBackup, runAutoBackup, autoBackupInfo, restoreAutoBackup, shareAutoBackup } from '../backup';
 import { syncAlerts } from '../notify';
+import * as Storage from '../../modules/sidekick-storage';
+import { fmtBytes } from '../clean';
 import { useApp } from '../ctx';
 import { C, G } from '../theme';
 import { T, Icon, IconBtn, Card, Btn, Page, Field, Sheet, Chip, Seg } from '../ui';
@@ -106,11 +108,14 @@ export default function Settings({ onBack, openKey = false }) {
   const [hasKey, setHasKey] = useState(false);
   const [autoInfo, setAutoInfo] = useState({ exists: false, date: '' });
   const [pinS, setPinS] = useState(false); const [keyS, setKeyS] = useState(openKey); const [manage, setManage] = useState(false); const [goalS, setGoalS] = useState(false);
+  const [cleanFoldersS, setCleanFoldersS] = useState(false);
+  const [inclFolders, setInclFolders] = useState('');
+  const [exclFolders, setExclFolders] = useState('');
   useEffect(() => { if (openKey) setKeyS(true); }, [openKey]);
   useEffect(() => { getKey().then((k) => setHasKey(!!k)); autoBackupInfo().then(setAutoInfo).catch(() => {}); }, [ver, keyS]);
   const s = (k, d) => DB.getSet(k, d);
   const toggle = (k, d = '1') => { DB.setSet(k, s(k, d) === '1' ? '0' : '1'); bump(); if (k === 'notif') syncAlerts(); };
-  const sw = (k) => <Switch value={s(k, '1') === '1'} onValueChange={() => toggle(k)} trackColor={{ true: C.secondary }} />;
+  const sw = (k, d = '1') => <Switch value={s(k, d) === '1'} onValueChange={() => toggle(k, d)} trackColor={{ true: C.secondary }} />;
   const timeout = parseInt(s('lock_timeout', '1'), 10);
   const run = async (fn, ok) => { try { const r = await fn(); if (r !== false && ok) { bump(); Alert.alert(ok); } } catch (e) { Alert.alert('Something went wrong', e.message); } };
   return (
@@ -136,6 +141,77 @@ export default function Settings({ onBack, openKey = false }) {
             onPress={() => { const i = LEADS.findIndex((x) => x[0] === s('lead_days', '1,0')); DB.setSet('lead_days', LEADS[(i + 1) % LEADS.length][0]); bump(); syncAlerts(); }} />
           <Row label="Look-ahead window" sub="Flagged bills due within this many days count" value={`${s('horizon_days', '30')} days`} onPress={() => { const o = [15, 30, 45, 60]; const i = o.indexOf(parseInt(s('horizon_days', '30'), 10)); DB.setSet('horizon_days', o[(i + 1) % o.length]); bump(); syncAlerts(); }} />
         </Group>
+        <Group title="Cleaner">
+          <Row
+            label="Large file threshold"
+            sub="Minimum size for Largest files category"
+            value={`${s('clean_large_mb', '50')} MB`}
+            onPress={() => {
+              const o = [25, 50, 100, 250, 500];
+              const i = o.indexOf(parseInt(s('clean_large_mb', '50'), 10));
+              DB.setSet('clean_large_mb', o[(i + 1) % o.length]);
+              bump();
+            }}
+          />
+          <Row
+            label="Old download age"
+            sub="Age cutoff for Old downloads category"
+            value={`${s('clean_old_days', '90')} days`}
+            onPress={() => {
+              const o = [30, 60, 90, 180, 365];
+              const i = o.indexOf(parseInt(s('clean_old_days', '90'), 10));
+              DB.setSet('clean_old_days', o[(i + 1) % o.length]);
+              bump();
+            }}
+          />
+          <Row
+            label="Include or exclude folders"
+            sub="Comma-separated folder names for Clutter finder"
+            onPress={() => {
+              setInclFolders(s('clean_included_folders', ''));
+              setExclFolders(s('clean_excluded_folders', ''));
+              setCleanFoldersS(true);
+            }}
+          />
+          <Row
+            label="Reset reviewed items"
+            sub="Shows previously kept items again in swipe sessions"
+            onPress={() =>
+              Alert.alert('Reset reviewed items?', 'This clears your Keep/Delete history so all media can be reviewed again.', [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Reset', style: 'destructive', onPress: () => { DB.cleanResetReviewed(); bump(); Alert.alert('Reviewed items reset'); } },
+              ])
+            }
+          />
+          <Row
+            label="Empty quarantine"
+            sub="Permanently delete all quarantined files"
+            onPress={() => {
+              const list = DB.cleanQuarantineList();
+              if (!list.length) { Alert.alert('Quarantine is already empty'); return; }
+              const bytes = list.reduce((a, r) => a + (Number(r.size) || 0), 0);
+              Alert.alert(
+                'Empty quarantine?',
+                `Permanently delete ${list.length} item${list.length === 1 ? '' : 's'} (${fmtBytes(bytes)})? There is no undo.`,
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Empty',
+                    style: 'destructive',
+                    onPress: () =>
+                      run(async () => {
+                        const paths = list.map((r) => r.quarantine_path).filter(Boolean);
+                        const res = await Storage.deletePathsPermanently(paths);
+                        DB.cleanQuarantineRemove(list.map((r) => r.id));
+                        DB.cleanAddFreedBytes(res?.freedBytes || bytes);
+                      }, 'Quarantine emptied'),
+                  },
+                ]
+              );
+            }}
+          />
+          <Row label="Hide Clean tab" sub="Removes Clean from the bottom navigation bar" right={sw('clean_hide_tab', '0')} />
+        </Group>
         <Group title="Backup & restore">
           <Row label="Daily auto-backup" sub={autoInfo.exists ? `Last saved: ${autoInfo.date || 'ready'}` : 'Saves a local safety copy daily'} right={sw('auto_backup')} />
           <T v="label-md" c={C.textVar}>Exports your local data as one file. The API key and PIN are never included. Use the share sheet to send it to Gmail or Drive.</T>
@@ -159,6 +235,43 @@ export default function Settings({ onBack, openKey = false }) {
       <ManageSheet visible={manage} onClose={() => setManage(false)} />
       <Sheet visible={goalS} title="Health goal profile" onClose={() => setGoalS(false)}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: G.sm }}>{GOALS.map((g) => <Chip key={g} label={g} on={s('goal', 'Lose weight') === g} onPress={() => { DB.setSet('goal', g); bump(); setGoalS(false); }} />)}</View>
+      </Sheet>
+      <Sheet
+        visible={cleanFoldersS}
+        title="Cleaner folders"
+        onClose={() => setCleanFoldersS(false)}
+        footer={[
+          <Btn key="c" kind="outline" label="Cancel" style={{ flex: 1 }} onPress={() => setCleanFoldersS(false)} />,
+          <Btn
+            key="s"
+            label="Save"
+            style={{ flex: 1 }}
+            onPress={() => {
+              DB.setSet('clean_included_folders', inclFolders.trim());
+              DB.setSet('clean_excluded_folders', exclFolders.trim());
+              bump();
+              setCleanFoldersS(false);
+            }}
+          />,
+        ]}
+      >
+        <Field
+          label="Only scan these top-level folders (optional)"
+          value={inclFolders}
+          onChangeText={setInclFolders}
+          placeholder="Download, DCIM, Documents"
+          autoCapitalize="none"
+        />
+        <Field
+          label="Exclude folders"
+          value={exclFolders}
+          onChangeText={setExclFolders}
+          placeholder="Music, Podcasts, Backups"
+          autoCapitalize="none"
+        />
+        <T v="label-md" c={C.textVar}>
+          Separate folder names with commas. Android/data, Android/obb, and system folders are always skipped.
+        </T>
       </Sheet>
     </View>
   );

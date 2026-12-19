@@ -2,7 +2,7 @@ import * as SQLite from 'expo-sqlite';
 import { iso, addDays, addMonths } from './lib';
 
 export const db = SQLite.openDatabaseSync('sidekick.db');
-export const TABLES = ['settings','wallets','categories','transactions','tx_splits','bills','debts','tasks','goals','notes','weight_log','meals','exercise','chat'];
+export const TABLES = ['settings','wallets','categories','transactions','tx_splits','bills','debts','tasks','goals','notes','weight_log','meals','exercise','chat','clean_reviewed'];
 const all = (sql, ...p) => db.getAllSync(sql, p);
 const one = (sql, ...p) => db.getFirstSync(sql, p);
 const run = (sql, ...p) => db.runSync(sql, p);
@@ -36,6 +36,15 @@ export function init() {
       CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT, pinned INTEGER DEFAULT 0, updated_at TEXT);
     `);
     db.execSync('PRAGMA user_version = 2');
+  }
+  if (v < 3) {
+    db.execSync(`
+      CREATE TABLE IF NOT EXISTS clean_reviewed(asset_id TEXT PRIMARY KEY, decision TEXT, decided_at TEXT);
+      CREATE TABLE IF NOT EXISTS clean_queue(asset_id TEXT PRIMARY KEY, uri TEXT, name TEXT, size INTEGER, media_type TEXT, created_at TEXT);
+      CREATE TABLE IF NOT EXISTS clean_quarantine(id INTEGER PRIMARY KEY, original_path TEXT, quarantine_path TEXT, size INTEGER, moved_at TEXT, expires_at TEXT);
+      CREATE TABLE IF NOT EXISTS clean_stats(key TEXT PRIMARY KEY, value TEXT);
+    `);
+    db.execSync('PRAGMA user_version = 3');
   }
 }
 
@@ -212,3 +221,82 @@ export function dayDetails(date) {
     weights: all('SELECT * FROM weight_log WHERE date=?', date),
   };
 }
+
+/* ---------- cleaner ---------- */
+export const cleanReviewedIds = (decision = null) =>
+  (decision
+    ? all('SELECT asset_id FROM clean_reviewed WHERE decision=?', decision)
+    : all('SELECT asset_id FROM clean_reviewed')
+  ).map((r) => r.asset_id);
+
+export const cleanReviewedMap = () => {
+  const m = {};
+  all('SELECT asset_id, decision FROM clean_reviewed').forEach((r) => { m[r.asset_id] = r.decision; });
+  return m;
+};
+
+export const cleanSetReviewed = (assetId, decision) =>
+  run('INSERT OR REPLACE INTO clean_reviewed(asset_id, decision, decided_at) VALUES(?,?,?)', String(assetId), decision, new Date().toISOString());
+
+export const cleanDelReviewed = (assetId) =>
+  run('DELETE FROM clean_reviewed WHERE asset_id=?', String(assetId));
+
+export const cleanResetReviewed = () =>
+  run('DELETE FROM clean_reviewed');
+
+export const cleanQueueList = () =>
+  all('SELECT * FROM clean_queue ORDER BY created_at DESC');
+
+export const cleanQueueCount = () => {
+  const r = one('SELECT COUNT(*) AS c, COALESCE(SUM(size),0) AS s FROM clean_queue');
+  return { count: r?.c ?? 0, totalSize: r?.s ?? 0 };
+};
+
+export const cleanQueueAdd = ({ asset_id, uri, name, size, media_type }) =>
+  run('INSERT OR REPLACE INTO clean_queue(asset_id, uri, name, size, media_type, created_at) VALUES(?,?,?,?,?,?)',
+    String(asset_id), uri || '', name || '', Math.max(0, Math.round(size || 0)), media_type || 'photo', new Date().toISOString());
+
+export const cleanQueueRemove = (assetIds) => {
+  if (!assetIds?.length) return;
+  db.withTransactionSync(() => {
+    assetIds.forEach((id) => run('DELETE FROM clean_queue WHERE asset_id=?', String(id)));
+  });
+};
+
+export const cleanQueueClear = () =>
+  run('DELETE FROM clean_queue');
+
+export const cleanQuarantineList = () =>
+  all('SELECT * FROM clean_quarantine ORDER BY moved_at DESC');
+
+export const cleanQuarantineExpired = (nowIso = new Date().toISOString()) =>
+  all('SELECT * FROM clean_quarantine WHERE expires_at <= ?', nowIso);
+
+export const cleanQuarantineAdd = ({ original_path, quarantine_path, size, retentionDays = 30 }) => {
+  const moved = new Date();
+  const expires = new Date(moved.getTime() + retentionDays * 86400000);
+  return run('INSERT INTO clean_quarantine(original_path, quarantine_path, size, moved_at, expires_at) VALUES(?,?,?,?,?)',
+    original_path, quarantine_path, Math.max(0, Math.round(size || 0)), moved.toISOString(), expires.toISOString());
+};
+
+export const cleanQuarantineRemove = (ids) => {
+  if (!ids?.length) return;
+  db.withTransactionSync(() => {
+    ids.forEach((id) => run('DELETE FROM clean_quarantine WHERE id=?', id));
+  });
+};
+
+export const cleanGetStat = (key, fallback = '') =>
+  one('SELECT value FROM clean_stats WHERE key=?', key)?.value ?? fallback;
+
+export const cleanSetStat = (key, value) =>
+  run('INSERT OR REPLACE INTO clean_stats(key, value) VALUES(?,?)', key, String(value));
+
+export const cleanAddFreedBytes = (bytes) => {
+  const add = Math.max(0, Math.round(bytes || 0));
+  if (!add) return parseInt(cleanGetStat('total_freed_bytes', '0'), 10) || 0;
+  const cur = parseInt(cleanGetStat('total_freed_bytes', '0'), 10) || 0;
+  const next = cur + add;
+  cleanSetStat('total_freed_bytes', String(next));
+  return next;
+};

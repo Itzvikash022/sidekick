@@ -12,8 +12,33 @@
       "versionCode": 1,
       "allowBackup": false,
       "adaptiveIcon": { "foregroundImage": "./assets/adaptive-icon.png", "backgroundColor": "#93000B" },
-      "permissions": ["USE_BIOMETRIC", "USE_FINGERPRINT", "POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED"]
+      "permissions": [
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT",
+        "POST_NOTIFICATIONS",
+        "RECEIVE_BOOT_COMPLETED",
+        "READ_MEDIA_IMAGES",
+        "READ_MEDIA_VIDEO",
+        "READ_MEDIA_AUDIO",
+        "READ_MEDIA_VISUAL_USER_SELECTED",
+        "MANAGE_EXTERNAL_STORAGE"
+      ]
     },
-    "plugins": ["expo-secure-store", "expo-local-authentication", "expo-notifications", "expo-sqlite"]
+    "plugins": [
+      "expo-secure-store",
+      "expo-local-authentication",
+      "expo-notifications",
+      "expo-sqlite",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Sidekick reads your photos and videos locally so you can review and clean up storage.",
+          "savePhotosPermission": "Allow Sidekick to manage photos you choose to delete.",
+          "isAccessMediaLocationEnabled": false
+        }
+      ],
+      "expo-video",
+      "./plugins/withSidekickStorage"
+    ]
   }
 }
